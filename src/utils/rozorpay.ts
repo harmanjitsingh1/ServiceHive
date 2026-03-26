@@ -1,11 +1,5 @@
 import { supabase } from "@/integrations/supabase/client"; 
 
-const {
-  data: { session },
-} = await supabase.auth.getSession();
-
-const access_token = session?.access_token;
-
 type RazorpayCheckoutOptions = {
   amount: number;
   bookingId: string;
@@ -25,6 +19,12 @@ export const openRazorpayCheckout = async ({
   onSuccess,
   onFailure,
 }: RazorpayCheckoutOptions) => {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  const access_token = session?.access_token;
+
   const response = await fetch(
     "https://alreeczvrvcruvxoxhvh.supabase.co/functions/v1/create-razorpay-order",
     {
