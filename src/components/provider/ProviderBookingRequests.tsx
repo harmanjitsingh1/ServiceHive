@@ -1,13 +1,18 @@
-
-import React, { useEffect } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Clock, MapPin } from 'lucide-react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/integrations/supabase/client';
-import { useToast } from '@/components/ui/use-toast';
-import { useAuth } from '@/contexts/AuthContext';
+import React, { useEffect } from "react";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Clock, MapPin } from "lucide-react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useToast } from "@/components/ui/use-toast";
+import { useAuth } from "@/contexts/AuthContext";
 
 type BookingWithService = {
   id: string;
@@ -33,41 +38,58 @@ export function ProviderBookingRequests() {
   const queryClient = useQueryClient();
 
   const { data: bookings, isLoading } = useQuery({
-    queryKey: ['providerBookings', user?.id],
+    queryKey: ["providerBookings", user?.id],
     queryFn: async () => {
       if (!user) return [];
-      
+
       try {
         const { data: basicData, error: basicError } = await supabase
-          .from('bookings')
-          .select('*')
-          .eq('provider_id', user.id)
-          .order('booking_date', { ascending: false });
-          
+          .from("bookings")
+          .select("*")
+          .eq("provider_id", user.id)
+          .order("booking_date", { ascending: false });
+
         if (basicError) {
-          console.error('Error fetching basic bookings:', basicError);
+          console.error("Error fetching basic bookings: ", basicError);
           return [];
         }
-        
+
         if (!basicData || basicData.length === 0) return [];
 
-        const serviceIds = [...new Set(basicData.map(b => b.service_id))];
-        const { data: servicesData, error: servicesError } = await supabase
-          .from('provider_services')
-          .select('id, title')
-          .in('id', serviceIds);
+        const processedData = await Promise.all(
+          basicData.map(async (booking) => {
+            if (!booking.service_id) {
+              return {
+                ...booking,
+                provider_services: { title: null },
+              };
+            }
 
-        const processedData = basicData.map(booking => {
-          const service = servicesData?.find(s => s.id === booking.service_id);
-          return {
-            ...booking,
-            provider_services: { title: service?.title || null }
-          };
-        });
+            let { data: serviceData } = await supabase
+              .from("provider_services")
+              .select("title")
+              .eq("id", booking.service_id)
+              .maybeSingle();
+
+            if (!serviceData || !serviceData.title) {
+              const { data: fallbackData } = await supabase
+                .from("services")
+                .select("title")
+                .eq("id", booking.service_id)
+                .maybeSingle();
+              if (fallbackData) serviceData = fallbackData;
+            }
+
+            return {
+              ...booking,
+              provider_services: { title: serviceData?.title || null },
+            };
+          }),
+        );
 
         return processedData as BookingWithService[];
       } catch (error) {
-        console.error('Unexpected error in booking fetch:', error);
+        console.error("Unexpected error in booking fetch:", error);
         return [];
       }
     },
@@ -75,54 +97,69 @@ export function ProviderBookingRequests() {
     refetchInterval: 10000, // Refetch every 10 seconds for real-time updates
   });
 
+  console.log(bookings);
+
   const updateBookingStatus = useMutation({
-    mutationFn: async ({ bookingId, status }: { bookingId: string, status: string }) => {
+    mutationFn: async ({
+      bookingId,
+      status,
+    }: {
+      bookingId: string;
+      status: string;
+    }) => {
       const { data, error } = await supabase
-        .from('bookings')
-        .update({ 
+        .from("bookings")
+        .update({
           provider_status: status,
-          status: status === 'rejected' ? 'cancelled' : status 
+          status: status === "rejected" ? "cancelled" : status,
         })
-        .eq('id', bookingId)
+        .eq("id", bookingId)
         .select();
-      
+
       if (error) throw error;
       if (!data || data.length === 0) {
-        throw new Error("Cannot update booking. Status failed to save due to RLS policies.");
+        throw new Error(
+          "Cannot update booking. Status failed to save due to RLS policies.",
+        );
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['providerBookings', user?.id] });
+      queryClient.invalidateQueries({
+        queryKey: ["providerBookings", user?.id],
+      });
       toast({
-        title: 'Booking Updated',
-        description: 'Booking status has been successfully updated.'
+        title: "Booking Updated",
+        description: "Booking status has been successfully updated.",
       });
     },
     onError: (error) => {
-      console.error('Error updating booking:', error);
+      console.error("Error updating booking:", error);
       toast({
-        title: 'Error Dectected',
-        description: 'Failed to update booking status. Ensure the Supabase bookings table has an UPDATE policy for providers.',
-        variant: 'destructive'
+        title: "Error Dectected",
+        description:
+          "Failed to update booking status. Ensure the Supabase bookings table has an UPDATE policy for providers.",
+        variant: "destructive",
       });
-    }
+    },
   });
 
   // Set up realtime subscription
   useEffect(() => {
     const channel = supabase
-      .channel('bookings-changes')
-      .on('postgres_changes', 
+      .channel("bookings-changes")
+      .on(
+        "postgres_changes",
         {
-          event: '*',
-          schema: 'public',
-          table: 'bookings',
-          filter: `provider_id=eq.${user?.id}`
-        }, 
+          event: "*",
+          schema: "public",
+          table: "bookings",
+          filter: `provider_id=eq.${user?.id}`,
+        },
         (payload) => {
-
-          queryClient.invalidateQueries({ queryKey: ['providerBookings', user?.id] });
-        }
+          queryClient.invalidateQueries({
+            queryKey: ["providerBookings", user?.id],
+          });
+        },
       )
       .subscribe();
 
@@ -156,51 +193,60 @@ export function ProviderBookingRequests() {
         {bookings && bookings.length > 0 ? (
           <div className="space-y-4">
             {bookings.map((booking) => (
-              <div 
-                key={booking.id} 
-                className="flex flex-col sm:flex-row justify-between gap-4 p-4 border rounded-md border-brand-100 dark:border-slate-800 hover:bg-brand-50 dark:hover:bg-slate-900/50 transition-colors"
+              <div
+                key={booking.id}
+                className="flex flex-col sm:flex-row justify-between items-center gap-4 p-4 border rounded-md border-brand-100 dark:border-slate-800 hover:bg-brand-50 dark:hover:bg-slate-900/50 transition-colors"
               >
-                <div className="flex-1 space-y-2">
-                  <div className="flex items-center justify-between">
+                <div className="flex flex-1 w-full items-center justify-between space-y-2">
+                  <div className="flex flex-col justify-center  ">
                     <h3 className="font-medium text-gray-900 dark:text-gray-100">
-                      {booking.provider_services?.title || 'Service'}
+                      {booking.provider_services?.title || "Unknown Service"}
                     </h3>
-                    <Badge
-                      className={
-                        booking.provider_status === 'confirmed' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300 border-green-200 dark:border-green-800' :
-                        booking.provider_status === 'rejected' ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300 border-red-200 dark:border-red-800' :
-                        'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300 border-yellow-200 dark:border-yellow-800'
-                      }
-                    >
-                      {booking.provider_status || 'Pending'}
-                    </Badge>
-                  </div>
-                  <div className="flex flex-col sm:flex-row gap-2 sm:gap-6 text-sm text-muted-foreground">
-                    <div className="flex items-center">
-                      <Clock className="h-4 w-4 mr-1" />
-                      {new Date(booking.booking_date).toLocaleDateString()} at{" "}
-                      {new Date(booking.booking_date).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </div>
-                    <div className="flex items-center">
-                      <MapPin className="h-4 w-4 mr-1" />
-                      {booking.duration} hours
+
+                    <div className="flex flex-col sm:flex-row gap-2 sm:gap-6 text-sm text-muted-foreground">
+                      <div className="flex items-center">
+                        <Clock className="h-4 w-4 mr-1" />
+                        {new Date(
+                          booking.booking_date,
+                        ).toLocaleDateString()} at{" "}
+                        {new Date(booking.booking_date).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </div>
+                      <div className="flex items-center">
+                        <MapPin className="h-4 w-4 mr-1" />
+                        {booking.duration} hours
+                      </div>
                     </div>
                   </div>
+
+                  <Badge
+                    className={
+                      booking.provider_status === "confirmed"
+                        ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300 border-green-200 dark:border-green-800"
+                        : booking.provider_status === "rejected"
+                          ? "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300 border-red-200 dark:border-red-800"
+                          : "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300 border-yellow-200 dark:border-yellow-800"
+                    }
+                  >
+                    {booking.provider_status || "Pending"}
+                  </Badge>
                 </div>
-                <div className="flex flex-row sm:flex-col gap-2 justify-end">
-                  {booking.provider_status === 'pending' && (
+
+                <div className="flex flex-row gap-2 justify-end">
+                  {booking.provider_status === "pending" && (
                     <>
                       <Button
                         variant="default"
                         size="sm"
                         className="bg-brand-500 hover:bg-brand-600"
-                        onClick={() => updateBookingStatus.mutate({ 
-                          bookingId: booking.id, 
-                          status: 'confirmed' 
-                        })}
+                        onClick={() =>
+                          updateBookingStatus.mutate({
+                            bookingId: booking.id,
+                            status: "confirmed",
+                          })
+                        }
                       >
                         Accept
                       </Button>
@@ -208,10 +254,12 @@ export function ProviderBookingRequests() {
                         variant="outline"
                         size="sm"
                         className="border-brand-200 text-brand-700 hover:bg-brand-50 hover:text-brand-800 dark:border-brand-800 dark:text-brand-300 dark:hover:bg-brand-900/20"
-                        onClick={() => updateBookingStatus.mutate({ 
-                          bookingId: booking.id, 
-                          status: 'rejected' 
-                        })}
+                        onClick={() =>
+                          updateBookingStatus.mutate({
+                            bookingId: booking.id,
+                            status: "rejected",
+                          })
+                        }
                       >
                         Reject
                       </Button>
@@ -223,7 +271,9 @@ export function ProviderBookingRequests() {
           </div>
         ) : (
           <div className="text-center py-8">
-            <p className="text-muted-foreground">No booking requests at the moment.</p>
+            <p className="text-muted-foreground">
+              No booking requests at the moment.
+            </p>
           </div>
         )}
       </CardContent>
